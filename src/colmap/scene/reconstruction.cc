@@ -40,6 +40,10 @@
 #include "colmap/util/ply.h"
 #include "colmap/util/threading.h"
 
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <locale>
 #include <set>
 
 namespace colmap {
@@ -1206,6 +1210,88 @@ std::ostream& operator<<(std::ostream& stream,
          << ", num_images=" << reconstruction.NumImages()
          << ", num_points3D=" << reconstruction.NumPoints3D() << ")";
   return stream;
+}
+
+std::vector<ImageQualityStats> Reconstruction::ComputeImageQualityStats()
+    const {
+  std::vector<ImageQualityStats> stats_list;
+  stats_list.reserve(NumRegImages());
+
+  for (const image_t image_id : RegImageIds()) {
+    const Image& image = Image(image_id);
+
+    ImageQualityStats stats;
+    stats.image_id = image_id;
+    stats.image_name = image.Name();
+    stats.num_observations = image.NumPoints3D();
+
+    double total_reprojection_error = 0.0;
+    double total_track_length = 0.0;
+    size_t valid_count = 0;
+
+    for (point2D_t point2D_idx = 0; point2D_idx < image.NumPoints2D();
+         ++point2D_idx) {
+      const Point2D& point2D = image.Point2D(point2D_idx);
+      if (!point2D.HasPoint3D()) {
+        continue;
+      }
+
+      const Point3D& point3D = Point3D(point2D.point3D_id);
+      const Camera& camera = *image.CameraPtr();
+
+      const double squared_error = CalculateSquaredReprojectionError(
+          point2D.xy, point3D.xyz, image.CamFromWorld(), camera);
+
+      if (squared_error != std::numeric_limits<double>::max()) {
+        total_reprojection_error += std::sqrt(squared_error);
+        total_track_length += point3D.track.Length();
+        ++valid_count;
+      }
+    }
+
+    stats.num_valid_points = valid_count;
+    if (valid_count > 0) {
+      stats.mean_reprojection_error = total_reprojection_error / valid_count;
+      stats.mean_track_length = total_track_length / valid_count;
+    }
+
+    stats_list.push_back(std::move(stats));
+  }
+
+  return stats_list;
+}
+
+bool Reconstruction::WriteImageQualityStatsCSV(
+    const std::filesystem::path& path) const {
+  std::ofstream file(path);
+  if (!file.is_open()) {
+    LOG(WARNING) << "Could not open file: " << path;
+    return false;
+  }
+
+  file.imbue(std::locale::classic());
+
+  file << "image_id,image_name,num_observations,num_valid_points,"
+       << "mean_reprojection_error,mean_track_length\n";
+
+  const std::vector<ImageQualityStats> stats_list = ComputeImageQualityStats();
+
+  for (const ImageQualityStats& stats : stats_list) {
+    file << stats.image_id << ","
+         << "\"" << stats.image_name << "\","
+         << stats.num_observations << ","
+         << stats.num_valid_points << ","
+         << std::setprecision(10) << stats.mean_reprojection_error << ","
+         << std::setprecision(10) << stats.mean_track_length << "\n";
+  }
+
+  file.close();
+  if (file.fail()) {
+    LOG(WARNING) << "Error writing to file: " << path;
+    return false;
+  }
+
+  return true;
 }
 
 }  // namespace colmap

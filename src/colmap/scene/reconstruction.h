@@ -51,6 +51,15 @@ namespace colmap {
 struct PlyPoint;
 class DatabaseCache;
 
+struct ImageQualityStats {
+  image_t image_id = kInvalidImageId;
+  std::string image_name;
+  size_t num_observations = 0;
+  double mean_reprojection_error = 0.0;
+  double mean_track_length = 0.0;
+  size_t num_valid_points = 0;
+};
+
 // Reconstruction class holds all information about a single reconstructed
 // model. It is used by the mapping and bundle adjustment classes and can be
 // written to and read from disk.
@@ -240,6 +249,13 @@ class Reconstruction {
 
   // Updates mean reprojection errors for all 3D points.
   void UpdatePoint3DErrors();
+
+  // Compute per-image quality statistics (reprojection error, track length, etc.)
+  std::vector<ImageQualityStats> ComputeImageQualityStats() const;
+
+  // Write per-image quality statistics to a CSV file.
+  // Returns true if the file was written successfully.
+  bool WriteImageQualityStatsCSV(const std::filesystem::path& path) const;
 
   // Read data from text or binary file. Prefer binary data if it exists.
   void Read(const std::filesystem::path& path);
